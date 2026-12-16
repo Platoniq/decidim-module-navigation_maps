@@ -97,6 +97,39 @@ module Decidim::NavigationMaps
       end
     end
 
+    context "when the areas of an existing blueprint change" do
+      let!(:blueprint) { create(:blueprint, organization:, content_block:) }
+      let!(:area) { create(:blueprint_area, blueprint:, area_id: "1", area: { x: 0.1, y: 0.2 }) }
+      let!(:removed_area) { create(:blueprint_area, blueprint:, area_id: "3") }
+      let(:id) { blueprint.id }
+      let(:blueprints) { [form] }
+      let(:blueprint_object) do
+        {
+          "1" => { type: "Feature", geometry: data },
+          "2" => { type: "Feature", geometry: { x: 0.7, y: 0.8 } }
+        }
+      end
+
+      it "saves the new geometry of the existing area" do
+        subject.call
+        expect(area.reload.area).to eq("x" => 0.5, "y" => 0.6)
+      end
+
+      it "creates the new area and removes the missing one" do
+        subject.call
+        expect(blueprint.areas.reload.pluck(:area_id)).to contain_exactly("1", "2")
+      end
+    end
+
+    context "when a new blueprint has areas" do
+      let(:id) { nil }
+      let(:blueprints) { [form] }
+
+      it "creates the areas" do
+        expect { subject.call }.to change(BlueprintArea, :count).by(1)
+      end
+    end
+
     context "when one form is removed" do
       let!(:blueprint) { create(:blueprint, organization:) }
       let(:remove) { true }
