@@ -97,6 +97,81 @@ module Decidim::NavigationMaps
       end
     end
 
+    context "when the areas of an existing blueprint change" do
+      let!(:blueprint) { create(:blueprint, organization:, content_block:) }
+      let!(:area) { create(:blueprint_area, blueprint:, area_id: "1", area: { x: 0.1, y: 0.2 }) }
+      let!(:removed_area) { create(:blueprint_area, blueprint:, area_id: "3") }
+      let(:id) { blueprint.id }
+      let(:blueprints) { [form] }
+      let(:blueprint_object) do
+        {
+          "1" => { type: "Feature", geometry: data },
+          "2" => { type: "Feature", geometry: { x: 0.7, y: 0.8 } }
+        }
+      end
+
+      it "saves the new geometry of the existing area" do
+        subject.call
+        expect(area.reload.area).to eq("x" => 0.5, "y" => 0.6)
+      end
+
+      it "creates the new area and removes the missing one" do
+        subject.call
+        expect(blueprint.areas.reload.pluck(:area_id)).to contain_exactly("1", "2")
+      end
+    end
+
+    context "when another blueprint has an area with the same id" do
+      let!(:blueprint) { create(:blueprint, organization:, content_block:) }
+      let!(:other_blueprint) { create(:blueprint, organization:, content_block:) }
+      let!(:other_area) { create(:blueprint_area, blueprint: other_blueprint, area_id: "1", area: { x: 0.1, y: 0.2 }) }
+      let(:id) { blueprint.id }
+      let(:blueprints) { [form] }
+
+      it "leaves the other blueprint's area alone" do
+        subject.call
+        expect(other_area.reload.area).to eq("x" => 0.1, "y" => 0.2)
+        expect(blueprint.areas.reload.pluck(:area_id)).to eq(["1"])
+      end
+    end
+
+    context "when a blueprint cannot be saved" do
+      let!(:blueprint) { create(:blueprint, organization:, content_block:, title: { "en" => "Before" }) }
+      let!(:area) { create(:blueprint_area, blueprint:, area_id: "1", area: { x: 0.1, y: 0.2 }) }
+      let(:id) { blueprint.id }
+      let(:other_form) do
+        double(
+          BlueprintForm,
+          blueprint: blueprint_object,
+          id: nil,
+          title:,
+          height: 0,
+          description: nil,
+          remove: false,
+          image: nil
+        )
+      end
+
+      it "broadcasts invalid" do
+        expect { subject.call }.to broadcast(:invalid)
+      end
+
+      it "saves nothing" do
+        expect { subject.call }.not_to change(Blueprint, :count)
+        expect(blueprint.reload.title).to eq("en" => "Before")
+        expect(area.reload.area).to eq("x" => 0.1, "y" => 0.2)
+      end
+    end
+
+    context "when a new blueprint has areas" do
+      let(:id) { nil }
+      let(:blueprints) { [form] }
+
+      it "creates the areas" do
+        expect { subject.call }.to change(BlueprintArea, :count).by(1)
+      end
+    end
+
     context "when one form is removed" do
       let!(:blueprint) { create(:blueprint, organization:) }
       let(:remove) { true }
