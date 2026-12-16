@@ -16,24 +16,31 @@ module Decidim
       # Executes the command. Broadcasts these events:
       #
       # - :ok when everything is valid
-      # - :invalid if the form wasn't valid and we couldn't proceed.
+      # - :invalid if a blueprint or an area could not be saved. Nothing is
+      #   saved then: all the blueprints and areas are saved in one transaction.
       #
       # Returns nothing.
       def call
-        @blueprints.each do |form|
-          next if form.invalid?
+        transaction do
+          @blueprints.each do |form|
+            next if form.invalid?
 
-          initialize_blueprint(form)
-          if form.remove
-            destroy_blueprint!(form)
-          else
-            create_areas(form.blueprint) if form.blueprint
-            destroy_areas_except(form.blueprint.keys) if form.blueprint
-            update_blueprint!(form)
+            initialize_blueprint(form)
+            if form.remove
+              destroy_blueprint!(form)
+            else
+              update_blueprint!(form)
+              if form.blueprint
+                save_areas(form.blueprint)
+                destroy_areas_except(form.blueprint.keys)
+              end
+            end
           end
         end
 
         broadcast(:ok)
+      rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotSaved, ActiveRecord::RecordNotDestroyed
+        broadcast(:invalid)
       end
 
       private
@@ -69,12 +76,12 @@ module Decidim
                              .find_by(id: @forms.content_block_id)
       end
 
-      def create_areas(blueprint)
+      def save_areas(blueprint)
         blueprint.each do |key, area|
-          # @blueprint is scoped to the current organization (initialize_blueprint)
-          a = BlueprintArea.find_or_initialize_by(area_id: key, blueprint: @blueprint) # rubocop:disable Decidim/OrganizationScopedFinder
+          a = @blueprint.areas.find_or_initialize_by(area_id: key)
           a.area = area[:geometry]
           a.area_type = area[:type]
+          a.save!
         end
       end
     end
